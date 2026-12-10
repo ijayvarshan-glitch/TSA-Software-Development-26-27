@@ -41,3 +41,19 @@ example
 # generated native folders
 /ios
 /android
+
+# environment variables
+.env
+.env.*
+!.env.example
+!backend/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+backend/venv/
+
+# Uploaded files
+backend/uploads/*
+!backend/uploads/.gitkeep
