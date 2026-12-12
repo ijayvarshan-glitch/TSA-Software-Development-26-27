@@ -41,7 +41,7 @@ export default function LibraryScreen() {
           </TouchableOpacity>
         ))}
         <View style={styles.note}>
-          <EmptyState icon="library-outline" title="Your learning, organized" description="Your uploaded files and completed lessons will show up here." />
+          <EmptyState icon="library-outline" title="Organization is key!" description="Your uploaded files and completed lessons will show up here for easy access." />
         </View>
       </ScrollView>
     </SafeAreaView>
