@@ -1,3 +1,4 @@
+
 import json
 from uuid import UUID, uuid4
 
@@ -45,18 +46,19 @@ def _process_and_store_pdf(pdf_bytes: bytes, filename: str) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     document_id = str(uuid4())
+    file_size_bytes = len(pdf_bytes)
     document_dir = DOCUMENTS_DIR / document_id
     document_dir.mkdir(parents=True, exist_ok=False)
     try:
         (document_dir / "source.pdf").write_bytes(pdf_bytes)
         (document_dir / "extracted.json").write_text(json.dumps({"document_id":document_id,"filename":filename,"pages":pages},ensure_ascii=False,indent=2),encoding="utf-8")
-        lesson_data = {"lesson_id":document_id,"document_id":document_id,**lesson,"analysis":analysis}
+        lesson_data = {"lesson_id":document_id,"document_id":document_id,**lesson,"file_size_bytes":file_size_bytes,"analysis":analysis}
         (document_dir / "lesson.json").write_text(json.dumps(lesson_data,ensure_ascii=False,indent=2),encoding="utf-8")
     except OSError as exc:
         import shutil
         shutil.rmtree(document_dir,ignore_errors=True)
         raise HTTPException(status_code=500,detail="Could not save the uploaded lesson.") from exc
-    return {"document_id":document_id,"lesson_id":document_id,"filename":filename,"page_count":len(pages),"concept_count":len(analysis["concepts"]),"lesson":lesson_data}
+    return {"document_id":document_id,"lesson_id":document_id,"filename":filename,"file_size_bytes":file_size_bytes,"page_count":len(pages),"concept_count":len(analysis["concepts"]),"lesson":lesson_data}
 
 
 @router.post("/api/documents/upload", status_code=status.HTTP_201_CREATED)
@@ -96,7 +98,12 @@ async def get_lesson(lesson_id: str):
         raise HTTPException(status_code=404, detail="Lesson not found.")
 
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        lesson_data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(lesson_data.get("file_size_bytes"), int):
+            source_path = DOCUMENTS_DIR / safe_id / "source.pdf"
+            if source_path.is_file():
+                lesson_data["file_size_bytes"] = source_path.stat().st_size
+        return lesson_data
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(
             status_code=500,

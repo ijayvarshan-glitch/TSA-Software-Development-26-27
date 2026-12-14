@@ -201,56 +201,158 @@ def _paired_object_diagram(sentence: str, index: int, scene_context: str = "") -
     }
 
 
+
 def make_teaching_steps(scene: dict[str, Any]) -> list[dict[str, Any]]:
     scene_id = str(scene.get("id", "section"))
     title = str(scene.get("title") or "Key idea").strip()
+
     steps: list[dict[str, Any]] = [{
-        "id": f"{scene_id}-heading", "narration": "",
-        "board": {"type": "heading", "text": title}, "pace_ms": 180,
+        "id": f"{scene_id}-heading",
+        "narration": "",
+        "board": {"type": "heading", "text": title},
+        "pace_ms": 180,
     }]
+
     explanation = str(scene.get("explanation") or "").strip()
     sentence_list = _sentences(explanation)
+
     fbd_added = False
     skipped_sentences: set[int] = set()
+
     for index, sentence in enumerate(sentence_list):
         if index in skipped_sentences:
             continue
-        if re.match(r"^(this document|the document|your material|the source|this source)\b", sentence, re.I):
+
+        if re.match(
+            r"^(this document|the document|your material|the source|this source)\b",
+            sentence,
+            re.I,
+        ):
             continue
+
         narration = _spoken_version(sentence)
-        notes = _note_items(sentence)
+
+        # Preserve the existing diagram-generation rules.
         fbd = None
+
         if not fbd_added:
-            fbd = _free_body_sketch(sentence, index + 1, explanation)
+            fbd = _free_body_sketch(
+                sentence, index + 1, explanation
+            )
+
             if fbd:
                 fbd_added = True
-                # Keep the force and acceleration vectors in one spoken "beat"
-                # to make it more like "real time": the second sentence is consumed here so its acceleration arrow is introduced while the tutor is explaining that relationship
+
                 for later_index in range(index + 1, len(sentence_list)):
                     later = sentence_list[later_index]
-                    if re.search(r"acceleration points in the direction of the net force|acceleration points the same direction as the net force", later, re.I):
+
+                    if re.search(
+                        r"acceleration points in the direction of the net force|"
+                        r"acceleration points the same direction as the net force",
+                        later,
+                        re.I,
+                    ):
                         narration += " " + _spoken_version(later)
                         skipped_sentences.add(later_index)
                         break
-        paired = _paired_object_diagram(sentence, index + 1, explanation)
-        diagram = fbd or paired or _explicit_relation_diagram(sentence, index + 1)
+
+        paired = _paired_object_diagram(
+            sentence, index + 1, explanation
+        )
+
+        diagram = (
+            fbd
+            or paired
+            or _explicit_relation_diagram(sentence, index + 1)
+        )
+
+        # Split long narration into manageable speaking sections.
         utterances = _split_spoken(narration)
+
         for part_index, utterance in enumerate(utterances):
+
             if diagram and part_index == 0:
-                board: dict[str, Any] = diagram
-            elif part_index == 0:
-                board = {"type": "bullet_list", "items": notes}
+                board = diagram
+
+            elif part_index > 0:
+                # Keep continuation text readable instead of
+                # turning it into disconnected fragments.
+                board = {
+                    "type": "paragraph",
+                    "text": utterance,
+                }
+
             else:
-                # the spoken continuation gets a short board note, not a second copy of the source sentence
-                # the note remains traceable to the same page
-                board = {"type": "step", "text": notes[min(part_index, len(notes) - 1)]}
+                clean_sentence = sentence.strip().rstrip(".!? ")
+
+                # Detect mathematical equations.
+                equation_match = re.search(
+                    r"\b[A-Za-z][A-Za-z0-9_]*\s*(?:=|≈|≠|≤|≥)\s*[^,;.!?]+",
+                    clean_sentence,
+                )
+
+                if equation_match:
+                    board = {
+                        "type": "equation",
+                        "text": equation_match.group().strip(),
+                    }
+
+                # Detect definitions.
+                else:
+                    definition = _DEFINITION.match(clean_sentence)
+
+                    if (
+                        definition
+                        and len(definition.group("term").split()) <= 6
+                    ):
+                        term = definition.group("term").strip()
+                        meaning = definition.group("rest").strip()
+
+                        board = {
+                            "type": "highlight",
+                            "text": f"{term}: {meaning}",
+                        }
+
+                    # Detect important reminders.
+                    elif re.match(
+                        r"^(remember|important|note that|keep in mind)\b",
+                        clean_sentence,
+                        re.I,
+                    ):
+                        board = {
+                            "type": "callout",
+                            "title": "Remember",
+                            "text": clean_sentence,
+                        }
+
+                    # Default: show a complete explanation.
+                    else:
+                        board = {
+                            "type": "paragraph",
+                            "text": clean_sentence,
+                        }
+
             steps.append({
                 "id": f"{scene_id}-beat-{index + 1}-{part_index + 1}",
-                "narration": utterance, "board": board, "pace_ms": 160,
+                "narration": utterance,
+                "board": board,
+                "pace_ms": 160,
             })
+
+    # Preserve source-page references.
     pages = scene.get("source_pages") or []
+
     if pages:
-        steps.append({"id": f"{scene_id}-reference", "narration": "", "board": {"type": "source_reference", "pages": pages}, "pace_ms": 100})
+        steps.append({
+            "id": f"{scene_id}-reference",
+            "narration": "",
+            "board": {
+                "type": "source_reference",
+                "pages": pages,
+            },
+            "pace_ms": 100,
+        })
+
     return steps
 
 
