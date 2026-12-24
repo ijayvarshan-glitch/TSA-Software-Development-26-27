@@ -1,3 +1,4 @@
+""" this file contains the code to convert training data into csvs the code can use, train the different models, test their accuracy, print the metrics, and export the finished model """
 import os, re, sys, glob, json, math, time, urllib.request, ast, base64, io, lzma, importlib.util
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor
@@ -103,7 +104,7 @@ def calmVideo(source, video, daisee):
 
 def makeLandmarker(video=True):
     if not os.path.exists(faceModel):
-        print("Downloading face landmarker model...", file=sys.stderr)
+        print("Downloading google's open source model", file=sys.stderr)
         urllib.request.urlretrieve(faceModelUrl, faceModel)
     options = vision.FaceLandmarkerOptions(
         base_options=mpPython.BaseOptions(model_asset_path=faceModel),
@@ -149,15 +150,15 @@ def trainEyeModel():
     """ logistic regression training for eye open vs eye closed """
     cew, lfw = (os.path.join(framesDir, "photos", n + ".csv.gz") for n in ("cew", "lfw"))
     if not (os.path.exists(cew) and os.path.exists(lfw)):
-        print("No CEW/LFW frames - using the simple 'eyeBlink > 0.5' rule for closed eyes.")
+        print("cannot find any CEW or LFW frames")
         return None
     closed, opened = pd.read_csv(cew).dropna(), pd.read_csv(lfw).dropna()
     xMat = pd.concat([closed, opened])[eyeCols].to_numpy()
     y = np.r_[np.ones(len(closed)), np.zeros(len(opened))]
     model = make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=2000))
     acc = cross_val_score(model, xMat, y, cv=5, scoring="balanced_accuracy").mean()
-    print(f"Eyes-closed helper: {len(closed)} closed (CEW) + {len(opened)} open (LFW) photos, "
-          f"balanced accuracy {acc:.1%}")
+    print(f"eye model training data found: {len(closed)} closed (CEW) + {len(opened)} open (LFW) photos "
+          f"accuracy {acc:.1%}")
     return model.fit(xMat, y)
 
 def eyesClosed(df, eyeModel):
@@ -304,7 +305,7 @@ def daiseeJobs():
         if "GenderClips" not in path and clip in labels:
             person = os.path.basename(os.path.dirname(os.path.dirname(path)))
             jobs.append(("daisee", clip, path, person))
-    print(f"DAiSEE: {len(jobs)} labeled clips.")
+    print(f"{len(jobs)} labeled clips found for DAISEE data set")
     return jobs
 
 def rlddJobs(root):
@@ -317,7 +318,7 @@ def rlddJobs(root):
             if fold:
                 person = f"fold{fold.group(1)}_{person}"
             jobs.append(("rldd", f"{person}_{stem}", path, person))
-    print(f"RLDD ({root}): {len(jobs)} labeled videos.")
+    print(f"RLDD ({root}): {len(jobs)} videos")
     return jobs
 
 def videoFrames(path):
@@ -351,7 +352,7 @@ def extractPhotos(name, folder):
     files = findFiles(folder, imageExts)
     if os.path.exists(out) or not files:
         return
-    print(f"{name.upper()}: analysing {len(files)} photos...")
+    print(f"{name.upper()}: analysing {len(files)} photos")
     landmarker, rows = makeLandmarker(video=False), []
     for f in files:
         img = cv2.imread(f)
@@ -361,7 +362,7 @@ def extractPhotos(name, folder):
     landmarker.close()
     os.makedirs(os.path.dirname(out), exist_ok=True)
     pd.DataFrame(rows).to_csv(out, index=False, compression="gzip")
-    print(f"  face found in {len(rows)} of {len(files)}")
+    print(f" a face was found in {len(rows)} of {len(files)}")
 
 def gazePhotoJobs(columbiaFolder, rtgeneFolder):
     jobs = []
@@ -394,7 +395,7 @@ def extractGazePhotos(columbiaFolder=columbiaDir, rtgeneFolder=rtgeneDir):
             if not os.path.exists(os.path.join(framesDir, "photos", j[0] + ".csv.gz"))]
     if not jobs:
         return
-    print(f"Gaze photos: analysing {len(jobs)}...")
+    print(f"analizing gaze photos: {len(jobs)}")
     with ProcessPoolExecutor(workers) as pool:
         rows = [r for part in pool.map(gazePhotoRows, [jobs[i::workers * 4] for i in range(workers * 4)])
                 for r in part]
@@ -409,7 +410,7 @@ def extract(extraRlddDirs):
     extractGazePhotos()
     jobs = daiseeJobs() + [j for d in [rlddDir] + extraRlddDirs for j in rlddJobs(d)]
     todo = [j for j in jobs if not os.path.exists(os.path.join(framesDir, j[0], j[1] + ".csv.gz"))]
-    print(f"{len(jobs) - len(todo)} videos already done, {len(todo)} to go ({workers} at a time).")
+    print(f"{len(jobs) - len(todo)} videos already done. {len(todo)} left to go")
     for source in {j[0] for j in todo}:
         os.makedirs(os.path.join(framesDir, source), exist_ok=True)
     t0 = time.time()
@@ -417,7 +418,7 @@ def extract(extraRlddDirs):
         for k, _ in enumerate(pool.map(extractOne, todo), 1):
             if k % 50 == 0 or k == len(todo):
                 eta = (time.time() - t0) / k * (len(todo) - k) / 60
-                print(f"[{k}/{len(todo)}] done, about {eta:.0f} min left", flush=True)
+                print(f"about {eta:.0f} min left", flush=True)
 
 def windowRows(args):
     path, eyeModel, length = args
@@ -458,7 +459,7 @@ def fairTest(xMat, y, groups, sources):
     fpr, tpr, cuts = roc_curve(y, p)
     cutoff = float(np.clip(cuts[np.argmax(tpr - fpr)], 0.01, 0.99))
     print(f"    AUC {roc_auc_score(y, p):.3f}   balanced accuracy {balanced_accuracy_score(y, p >= cutoff):.1%}"
-          f" at cutoff {cutoff:.2f}   (guessing: AUC 0.5, 50%)")
+          f" at cutoff {cutoff:.2f}")
     for s in np.unique(sources):
         m = sources == s
         if len(np.unique(y[m])) == 2 and len(np.unique(sources)) > 1:
@@ -514,9 +515,9 @@ def unsureBand(y, scores, people, target, maxUnsure):
 
 def reportBand(score, band, acc, share):
     target, limit = targetAccuracies[score], maxUnsureLimits[score]
-    print(f"  yes/no answers with an 'unsure' band of 0.5 +/- {band:.2f}: {acc:.1%} accurate on unseen people,"
-          f" 'unsure' {1 - share:.0%} of the time (limit {limit:.0%}) -> accuracy target {target:.0%} "
-          f"{'REACHED' if acc >= target else 'NOT reached (best within the unsure limit)'}")
+    print(f"  unsure band is 0.5 +/- {band:.2f}. it is {acc:.1%} accurate on unseen people,"
+          f" it is unsure {1 - share:.0%} of the time (limit: {limit:.0%}) the accuracy was target {target:.0%} "
+          f"{'TARGET REACHED' if acc >= target else 'TARGET NOT REACHED'}")
 #testing instructions
 def framesOnScreen(df, gaze, screen, eyeModel):
     on = np.zeros(len(df), dtype=bool)
@@ -533,7 +534,7 @@ def calibratedScreen(df, gaze):
 def testRecordings(gaze, cutoff, band, eyeModel):
     files = sorted(glob.glob(os.path.join(ownDir, "*.csv.gz")))
     if not files:
-        print("  (run python attention_training.py record YOURNAME to check it)")
+        print("  (test by running python training&testing.py NAME")
         return
     rows = []
     for f in files:
@@ -549,7 +550,7 @@ def testRecordings(gaze, cutoff, band, eyeModel):
     p = rescale(clear["score"].to_numpy(), cutoff)
     answered = np.abs(p - 0.5) >= band
     print(f"  your recordings ({len(files)} files, {len(clear)} clear windows): "
-          f"{np.mean((p >= 0.5)[answered] == y[answered]):.1%} right, answering {answered.mean():.0%} of the time")
+          f"{np.mean((p >= 0.5)[answered] == y[answered]):.1%} right. it answered {answered.mean():.0%} of the time")
 #DIY training data if needed
 def record(name):
     landmarker, cap, sampler, rows = makeLandmarker(), openCamera(), Window(0), []
@@ -567,8 +568,8 @@ def record(name):
                 label = (1.0 if what == "screen" else 0.0) if t - phaseStart > 2 else np.nan
                 rows.append({"t": t, "on_screen": label, **(analyse(landmarker, frame, t) or {})})
             show = cv2.flip(frame, 1)
-            text = ("LOOK AT THE SCREEN (read something)" if what == "screen" else
-                    "LOOK AWAY: phone, window, desk, around the room")
+            text = ("Look at the screen" if what == "screen" else
+                    "Look away from the screen")
             cv2.putText(show, f"{text}  {ends[phase] - t:.0f} s", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                         (0, 200, 0) if what == "screen" else (0, 0, 255), 2)
             cv2.imshow("Recording (q = stop)", show)
@@ -581,7 +582,7 @@ def record(name):
     os.makedirs(ownDir, exist_ok=True)
     out = os.path.join(ownDir, f"{name}_{time.strftime('%Y%m%d_%H%M%S')}.csv.gz")
     pd.DataFrame(rows).round(5).to_csv(out, index=False, compression="gzip")
-    print(f"Saved {out}. Run 'python attention_training.py train' to see the training analytics.")
+    print(f"Saved {out}. run 'python traininf&testing.py train' for metrics")
 
 def clearWindows(windows):
     clear = windows[(windows["true_share"] >= 0.7) | (windows["true_share"] <= 0.3)]
@@ -590,22 +591,22 @@ def clearWindows(windows):
 def trainAttention(eyeModel):
     photos = gazePhotos()
     if photos is None:
-        print("No gaze photos")
+        print("No gaze photos found")
         return None
-    print(f"\n=== paying_attention: gaze model from {len(photos)} photos of {photos['person'].nunique()} people ===")
+    print(f"\n paying_attention: gaze model from {len(photos)} photos of {photos['person'].nunique()} people ===")
     windows = testAttention(photos)
     if windows.empty:
-        print("  no RT-GENE videos to test on")
+        print("  no RT-GENE videos found")
         gaze = GazeModel.learn(photos)
         return {"gaze": (gaze.h, gaze.v), "cutoff": 0.5, "band": 0.0}
     clear, y = clearWindows(windows)
     people, scores = clear["person"].to_numpy(), clear["score"].to_numpy()
     fpr, tpr, cuts = roc_curve(y, scores)
     cutoff = float(np.clip(cuts[np.argmax(tpr - fpr)], 0.05, 0.95))
-    print(f"  single frames: on/off the screen right {windows['frames_right'].mean():.1%} of the time")
-    print(f"  {len(clear)} clear 8 s windows from {len(np.unique(people))} people the model never saw "
+    print(f"  single frames were right {windows['frames_right'].mean():.1%} of the time")
+    print(f"  {len(clear)} clear 8 s windows from {len(np.unique(people))} test people not trained on "
           f"({y.mean():.0%} on the screen; {len(windows) - len(clear)} half-and-half windows left out)")
-    print(f"    AUC {roc_auc_score(y, scores):.3f}   balanced accuracy "
+    print(f"    AUC {roc_auc_score(y, scores):.3f} "
           f"{balanced_accuracy_score(y, scores >= cutoff):.1%} when over {cutoff:.0%} of frames look on-screen")
     band, acc, share = unsureBand(y, rescale(scores, cutoff), people,
                                    targetAccuracies["paying_attention"], maxUnsureLimits["paying_attention"])
@@ -627,7 +628,7 @@ def train():
     # One model/tree per state
     for score, length in scoreWindows.items():
         if length not in rowsByLength:
-            print(f"\nCutting {len(files)} videos into {length:.0f}-second windows...")
+            print(f"\nCutting {len(files)} videos into {length:.0f}-second windows for training")
             df, cols = loadRows(files, eyeModel, length)
             people = (df["source"] + ":" + df["session"].astype(str)).to_numpy()
             xMat = df[cols].to_numpy(dtype=np.float32)
@@ -638,26 +639,26 @@ def train():
         plain = ~np.isnan(y)
         relative = plain & ~rest & ~np.isnan(xRel).any(axis=1)
         if len(np.unique(y[plain])) < 2:
-            print(f"\n{score}: no training data - skipped")
+            print(f"\n{score}: no training data found. skipped")
             continue
         sources = df["source"].to_numpy()
         print(f"\n=== {score}: {plain.sum()} windows ({np.nanmean(y):.0%} high) from "
-              f"{len(np.unique(people[plain]))} people, tested on people the model never saw ===")
+              f"{len(np.unique(people[plain]))} people")
         # base model
-        print("  plain model (the face as it is):")
+        print("  base model ")
         pPlain, cutPlain = fairTest(xMat[plain], y[plain].astype(int), people[plain], sources[plain])
         useRel = False
         # Resting-face model
         if len(np.unique(y[relative])) == 2:
-            print(f"  resting-face model (the face minus this person's resting face), "
+            print(f"  resting-face model to account for people's resting expression (calibration needed) "
                   f"{len(np.unique(people[relative]))} people with a resting face:")
             pRel, cutRel = fairTest(xRel[relative], y[relative].astype(int), people[relative], sources[relative])
             pPlainSame = pd.Series(pPlain, index=np.flatnonzero(plain))[np.flatnonzero(relative)].to_numpy()
             aucPlain = roc_auc_score(y[relative], pPlainSame)
             aucRel = roc_auc_score(y[relative], pRel)
             useRel = aucRel > aucPlain + 0.01
-            print(f"  same rows: plain AUC {aucPlain:.3f} vs resting-face AUC {aucRel:.3f}"
-                  f" -> using the {'resting-face' if useRel else 'plain'} model")
+            print(f"plain AUC {aucPlain:.3f} vs resting-face AUC {aucRel:.3f}"
+                  f"using the {'resting-face' if useRel else 'plain'} model")
         rows, cutoff, p = (relative, cutRel, pRel) if useRel else (plain, cutPlain, pPlain)
         xUsed = xRel if useRel else xMat
         band, acc, share = unsureBand(y[rows].astype(int), rescale(p, cutoff), people[rows],
@@ -669,7 +670,7 @@ def train():
         print("  most useful:", ", ".join(top.index))
         models[score] = (model, cols, cutoff, useRel, band)
     joblib.dump({"models": models, "eye_model": eyeModel, "attention": attention}, savedModel, compress=3)
-    print(f"\nSaved {savedModel}. Run 'python attention_training.py export' to put it into {singleFile}.")
+    print(f"\nSaved {savedModel}. Run 'python training&testing.py export' to put it into {singleFile}.")
 
 def packForest(model):
     #forest of mini-models/"trees"
@@ -705,7 +706,7 @@ def export():
     bundle = joblib.load(savedModel)
     models, att, eye = bundle["models"], bundle["attention"], bundle["eye_model"]
     if set(models) != {"tired", "bored"} or att is None or eye is None:
-        sys.exit("export needs a model for tired, bored, paying_attention and the eyes-closed helper.")
+        sys.exit("export needs all the models")
     arrays = {}
     for name, (model, cols, cutoff, relative, band) in models.items():
         arrays[name + "_feature"], arrays[name + "_value"], arrays[name + "_sizes"] = packForest(model)
@@ -756,8 +757,8 @@ def checkExport(models):
         hi = np.array([x.max() if len(x) else 1.0 for x in used])
         xMat = (lo + (hi - lo) * rng.random((200, len(cols)))).astype(np.float32)
         diff = np.abs(model.predict_proba(xMat)[:, 1] - np.array([forests[name].predict(x) for x in xMat])).max()
-        print(f"  {name}: largest difference from scikit-learn on 200 test rows = {diff:.1e}")
-    print(f"Exported the trained models into {singleFile}")
+        print(f"  {name}: largest diff from sckit learn was {diff:.1e}")
+    print(f"Exported models into {singleFile}")
 
 class StateMonitor:
     smooth = 10
@@ -924,7 +925,6 @@ if __name__ == "__main__":
 #REQUIRED DATASET CITATIONS
 #DO NOT REMOVE
 #DAiSEE
-#Its terms of use require citing BOTH of these:
 #A. Gupta, A. D'Cunha, K. Awasthi, and V. Balasubramanian,
 #"DAiSEE: Towards User Engagement Recognition in the Wild,"
 #arXiv preprint arXiv:1609.01885, 2016.
@@ -953,8 +953,6 @@ if __name__ == "__main__":
 #"Labeled Faces in the Wild: A Database for Studying Face Recognition
 #in Unconstrained Environments,"
 #University of Massachusetts, Amherst, Technical Report 07-49, 2007.
-#scikit-learn's fetch_lfw_people downloads the "funneled" (aligned)
-#version of LFW, which the LFW authors ask to also be cited as:
 #G. B. Huang, V. Jain, and E. Learned-Miller,
 #"Unsupervised Joint Alignment of Complex Images,"
 #in Proc. IEEE International Conference on Computer Vision (ICCV), 2007.
