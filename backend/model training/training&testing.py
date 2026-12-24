@@ -146,7 +146,7 @@ def irisPosition(points, w, h):
     return out
 
 def trainEyeModel():
-""" logistic regression training for eye open vs eye closed """
+    """ logistic regression training for eye open vs eye closed """
     cew, lfw = (os.path.join(framesDir, "photos", n + ".csv.gz") for n in ("cew", "lfw"))
     if not (os.path.exists(cew) and os.path.exists(lfw)):
         print("No CEW/LFW frames - using the simple 'eyeBlink > 0.5' rule for closed eyes.")
@@ -189,7 +189,7 @@ class GazeModel:
 
     @staticmethod
     def learn(photos):
-      """ linear regression to find looking direction """
+        """ linear regression to find looking direction """
         byPerson = photos.groupby("person")
         xMat = (photos[gazeCols] - byPerson[gazeCols].transform("mean")).to_numpy()
         eyeH = photos["gaze_h"] - photos["yaw"]
@@ -446,7 +446,7 @@ def loadRows(files, eyeModel, length):
     return df, cols
 
 def makeModel():
-  """ random forrest model architecture """
+    """ random forrest model architecture """
 
     return RandomForestClassifier(n_estimators=300, min_samples_leaf=5, n_jobs=-1,
                                   class_weight="balanced_subsample", random_state=0)
