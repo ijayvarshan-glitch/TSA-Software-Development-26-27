@@ -18,6 +18,7 @@ from sklearn.metrics import roc_auc_score, roc_curve, balanced_accuracy_score
 
 # Files and folders
 faceModel = "face_landmarker.task"
+#open source google model for different face shapes
 faceModelUrl = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/"
                   "face_landmarker/float16/1/face_landmarker.task")
 savedModel = "state_model.joblib"
@@ -38,6 +39,7 @@ videoExts = (".avi", ".mp4", ".mov", ".m4v", ".mkv", ".wmv")
 imageExts = (".jpg", ".jpeg", ".png", ".bmp")
 sampleFps = 10
 step = 1.0
+#training goals
 scoreWindows = {
     "tired": 60.0,
     "bored": 8.0,
@@ -69,6 +71,7 @@ gazeCols = ["eyeLookInLeft", "eyeLookOutLeft", "eyeLookInRight", "eyeLookOutRigh
 # Parallel workers so it doesn't crash my potato pc
 workers = max(1, (os.cpu_count() or 2) - 1)
 
+#labeling training data
 def daiseeLabels():
     files = glob.glob(os.path.join(daiseeDir, "**", "*Labels*.csv"), recursive=True)
     if not files:
@@ -143,6 +146,7 @@ def irisPosition(points, w, h):
     return out
 
 def trainEyeModel():
+""" logistic regression training for eye open vs eye closed """
     cew, lfw = (os.path.join(framesDir, "photos", n + ".csv.gz") for n in ("cew", "lfw"))
     if not (os.path.exists(cew) and os.path.exists(lfw)):
         print("No CEW/LFW frames - using the simple 'eyeBlink > 0.5' rule for closed eyes.")
@@ -160,7 +164,7 @@ def eyesClosed(df, eyeModel):
     if eyeModel is None:
         return ((df["eyeBlinkLeft"] + df["eyeBlinkRight"]) / 2 > 0.5).to_numpy()
     return eyeModel.predict_proba(df[eyeCols].to_numpy())[:, 1] > 0.5
-
+# more data indexing
 def gazePhotos():
     parts = []
     columbia = os.path.join(framesDir, "photos", "columbia_gaze.csv.gz")
@@ -185,6 +189,7 @@ class GazeModel:
 
     @staticmethod
     def learn(photos):
+      """ linear regression to find looking direction """
         byPerson = photos.groupby("person")
         xMat = (photos[gazeCols] - byPerson[gazeCols].transform("mean")).to_numpy()
         eyeH = photos["gaze_h"] - photos["yaw"]
@@ -215,7 +220,7 @@ def busiestSpot(h, v):
     counts = [onScreen(h, v, (a, b) + size).sum() for a, b in zip(h[::10], v[::10])]
     best = int(np.argmax(counts)) * 10
     return (h[best], v[best]) + size
-
+#testing attention accuracy on unseen before data
 def testAttention(photos):
     rng, rows = np.random.default_rng(0), []
     for person in photos.loc[photos["t"].notna(), "person"].unique():
@@ -232,7 +237,7 @@ def testAttention(photos):
             if m.sum() >= 3 * sampleFps:
                 rows.append((person, trueOn[m].mean(), guessOn[m].mean(), (trueOn == guessOn)[m].mean()))
     return pd.DataFrame(rows, columns=["person", "true_share", "score", "frames_right"])
-
+#webcam ui 
 class Window:
     def __init__(self, length):
         self.length = length
@@ -286,7 +291,7 @@ class Window:
         row["head_motion"] = df[["yaw_abs", "pitch", "roll_abs"]].diff().iloc[1:].abs().sum(axis=1).mean()
         row["face_frac"] = faceFrac
         return row
-
+#more data extraction stuff
 def findFiles(root, exts):
     return sorted(p for p in glob.glob(os.path.join(root, "**", "*"), recursive=True)
                   if p.lower().endswith(exts))
@@ -374,7 +379,7 @@ def gazePhotoJobs(columbiaFolder, rtgeneFolder):
                 jobs.append((f"rtgene/{person}", img, {"person": person, "frame": int(n[0]),
                              **dict(zip(["head_t", "head_p", "gaze_t", "gaze_p"], np.degrees(n[1:5])))}))
     return jobs
-
+#creates the csvs
 def gazePhotoRows(jobs):
     landmarker, rows = makeLandmarker(video=False), []
     for name, path, labels in jobs:
@@ -441,10 +446,11 @@ def loadRows(files, eyeModel, length):
     return df, cols
 
 def makeModel():
+  """ random forrest model architecture """
 
     return RandomForestClassifier(n_estimators=300, min_samples_leaf=5, n_jobs=-1,
                                   class_weight="balanced_subsample", random_state=0)
-
+#testing metrics
 def fairTest(xMat, y, groups, sources):
     p = np.zeros(len(y))
     for trainIdx, testIdx in GroupKFold(n_splits=5).split(xMat, y, groups):
@@ -492,7 +498,7 @@ def pickBand(y, scores, target, maxUnsure, rows):
         if acc > bestAcc:
             bestBand, bestAcc = band, acc
     return bestBand
-
+#unsureness metrics
 def unsureBand(y, scores, people, target, maxUnsure):
     names = np.unique(people)
     half = np.isin(people, np.random.default_rng(0).permutation(names)[: len(names) // 2])
@@ -511,7 +517,7 @@ def reportBand(score, band, acc, share):
     print(f"  yes/no answers with an 'unsure' band of 0.5 +/- {band:.2f}: {acc:.1%} accurate on unseen people,"
           f" 'unsure' {1 - share:.0%} of the time (limit {limit:.0%}) -> accuracy target {target:.0%} "
           f"{'REACHED' if acc >= target else 'NOT reached (best within the unsure limit)'}")
-
+#testing instructions
 def framesOnScreen(df, gaze, screen, eyeModel):
     on = np.zeros(len(df), dtype=bool)
     face = df["pitch"].notna().to_numpy()
@@ -544,7 +550,7 @@ def testRecordings(gaze, cutoff, band, eyeModel):
     answered = np.abs(p - 0.5) >= band
     print(f"  your recordings ({len(files)} files, {len(clear)} clear windows): "
           f"{np.mean((p >= 0.5)[answered] == y[answered]):.1%} right, answering {answered.mean():.0%} of the time")
-
+#DIY training data if needed
 def record(name):
     landmarker, cap, sampler, rows = makeLandmarker(), openCamera(), Window(0), []
     ends = np.cumsum([s for _, s in recordPlan])
@@ -580,7 +586,7 @@ def record(name):
 def clearWindows(windows):
     clear = windows[(windows["true_share"] >= 0.7) | (windows["true_share"] <= 0.3)]
     return clear, (clear["true_share"] >= 0.7).astype(int).to_numpy()
-
+#training
 def trainAttention(eyeModel):
     photos = gazePhotos()
     if photos is None:
@@ -637,7 +643,7 @@ def train():
         sources = df["source"].to_numpy()
         print(f"\n=== {score}: {plain.sum()} windows ({np.nanmean(y):.0%} high) from "
               f"{len(np.unique(people[plain]))} people, tested on people the model never saw ===")
-        # Plain model
+        # base model
         print("  plain model (the face as it is):")
         pPlain, cutPlain = fairTest(xMat[plain], y[plain].astype(int), people[plain], sources[plain])
         useRel = False
@@ -666,7 +672,7 @@ def train():
     print(f"\nSaved {savedModel}. Run 'python attention_training.py export' to put it into {singleFile}.")
 
 def packForest(model):
-    #forest of mini-models
+    #forest of mini-models/"trees"
     feats, vals, sizes = [], [], []
     for est in model.estimators_:
         t = est.tree_
@@ -694,7 +700,7 @@ def numberList(values, indent):
         line += v + ", "
     lines.append(line.rstrip(", "))
     return ("\n" + " " * indent).join(lines)
-
+#exports the .joblib model
 def export():
     bundle = joblib.load(savedModel)
     models, att, eye = bundle["models"], bundle["attention"], bundle["eye_model"]
@@ -734,7 +740,7 @@ def export():
         lines[start - 1:end] = new[name].split("\n")
     open(singleFile, "w", encoding="utf-8", newline="\n").write("\n".join(lines))
     checkExport(models)
-
+#error checking
 def checkExport(models):
     spec = importlib.util.spec_from_file_location("exported", singleFile)
     app = importlib.util.module_from_spec(spec)
@@ -769,7 +775,7 @@ class StateMonitor:
         self.start = time.time()
         self.latest = {"face": False, "calibrating": True, "scores": {}}
         self.calibrate()
-
+#calibration for individual people
     def calibrate(self):
         self.calibrationStart = time.time() - self.start
         self.resting = {winLen: [] for winLen in self.windows}
@@ -798,7 +804,7 @@ class StateMonitor:
         elif not self.restingFace:
             self.restingFace = {winLen: pd.DataFrame(r).mean() for winLen, r in self.resting.items() if r}
 
-        # Score tired and bored
+        # Score tired and bored 
         for score, (model, cols, cutoff, relative, band) in self.models.items():
             winLen = scoreWindows[score]
             row = rows.get(winLen)
@@ -848,7 +854,7 @@ class StateMonitor:
         if abs(score - 0.5) < band:
             return "unsure"
         return "yes" if score >= 0.5 else "no"
-
+# webcam 
 def openCamera():
     cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(0)
     if not cap.isOpened():
@@ -897,14 +903,19 @@ if __name__ == "__main__":
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode == "extract":
+      #converts data to csv
         extract([os.path.abspath(a) for a in sys.argv[2:]])
     elif mode == "train":
+      #trains models
         train()
     elif mode == "export":
+      #exports the model
         export()
     elif mode == "live":
+      #runs the model on webcam
         live("--json" in sys.argv)
     elif mode == "record":
+      #DIY data
         record(sys.argv[2] if len(sys.argv) > 2 else "me")
     else:
         print(__doc__)
