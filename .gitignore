@@ -57,3 +57,5 @@ backend/venv/
 # Uploaded files
 backend/uploads/*
 !backend/uploads/.gitkeep
+
+after_changes/
