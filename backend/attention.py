@@ -5,60 +5,66 @@ import cv2
 import numpy as np
 import pandas as pd
 import mediapipe as mp
-from mediapipe.tasks import python as mp_python
+from mediapipe.tasks import python as mpPython
 from mediapipe.tasks.python import vision
 
 
-SAMPLE_FPS = 10
-STEP = 1.0
-SCORE_WINDOWS = {
+# Settings
+sampleFps = 10
+step = 1.0
+scoreWindows = {
     "tired": 60.0,
     "bored": 8.0,
 }
-CALIBRATION_SECONDS = 120.0
-ATTENTION_SECONDS = 8.0
-SCREEN_SPREAD = 0.85
-MIN_SCREEN_HALF = (10.0, 7.0)
-SMOOTH = 10
+calibrationSeconds = 120.0
+attentionSeconds = 8.0
+screenSpread = 0.85
+minScreenHalf = (10.0, 7.0)
+smooth = 10
 
-ATTENTION = {"cutoff": 0.4074074074074074, "band": 0.11}
-STATES = {
+# Trained cutoffs
+attentionSettings = {"cutoff": 0.4074074074074074, "band": 0.11}
+states = {
     "tired": {"cutoff": 0.38498310643237654, "band": 0.15, "relative": True},
     "bored": {"cutoff": 0.41810923683434525, "band": 0.05, "relative": False},
 }
 
-EYE_COLS = ["eyeBlinkLeft", "eyeBlinkRight", "eyeSquintLeft", "eyeSquintRight",
-            "eyeWideLeft", "eyeWideRight", "eyeLookDownLeft", "eyeLookDownRight", "pitch"]
-EYE_MEAN = np.array([0.20193371653997835, 0.16810959913506093, 0.45358845402142406, 0.37062016357423283,
-                     0.01132113921511822, 0.012505777486153892, 0.23146453103030085, 0.23494605673046556,
-                     0.7970801553419417])
-EYE_SCALE = np.array([0.16963113113756165, 0.16119619516373745, 0.19605574275756413, 0.19797982593474062,
-                      0.016923183564945158, 0.02298551827075093, 0.18834907241492493, 0.18459247675696178,
-                      8.51682115233472])
-EYE_WEIGHTS = np.array([0.9402125820749481, 1.0297646802035287, 0.13421787354164277, -0.04341806544357427,
-                        -0.4244122292076447, -1.43972830376051, 0.20913761297168548, 0.4082983045087794,
-                        0.46893497618269997])
-EYE_INTERCEPT = -4.2391910883384725
+# Eyes closed model
+eyeCols = ["eyeBlinkLeft", "eyeBlinkRight", "eyeSquintLeft", "eyeSquintRight",
+           "eyeWideLeft", "eyeWideRight", "eyeLookDownLeft", "eyeLookDownRight", "pitch"]
+eyeMean = np.array([0.20193371653997835, 0.16810959913506093, 0.45358845402142406, 0.37062016357423283,
+                    0.01132113921511822, 0.012505777486153892, 0.23146453103030085, 0.23494605673046556,
+                    0.7970801553419417])
+eyeScale = np.array([0.16963113113756165, 0.16119619516373745, 0.19605574275756413, 0.19797982593474062,
+                     0.016923183564945158, 0.02298551827075093, 0.18834907241492493, 0.18459247675696178,
+                     8.51682115233472])
+eyeWeights = np.array([0.9402125820749481, 1.0297646802035287, 0.13421787354164277, -0.04341806544357427,
+                       -0.4244122292076447, -1.43972830376051, 0.20913761297168548, 0.4082983045087794,
+                       0.46893497618269997])
+eyeIntercept = -4.2391910883384725
 
-GAZE_COLS = ["eyeLookInLeft", "eyeLookOutLeft", "eyeLookInRight", "eyeLookOutRight",
-             "eyeLookUpLeft", "eyeLookUpRight", "eyeLookDownLeft", "eyeLookDownRight",
-             "iris_x_left", "iris_x_right", "iris_y_left", "iris_y_right"]
-GAZE_H_WEIGHTS = np.array([-52.31703959548146, -8.070064037743027, 32.40149658026417, 32.655440375684606,
-                           6.281478185818283, 5.158912683365551, 18.87515465209574, -20.446430652498076,
-                           4.608908847773158, -36.67477319403779, -15.931817463178563, -3.3534000943128635])
-GAZE_V_WEIGHTS = np.array([10.117480243164316, -10.87906796441624, 21.90530038488442, -4.61189126484917,
-                           1.6879742904304118, 1.4332923536573579, -12.037891137383948, -5.840131287460723,
-                           -6.395069126175916, 9.254837243922463, -40.78242852975611, -19.078952734031574])
+# Gaze model
+gazeCols = ["eyeLookInLeft", "eyeLookOutLeft", "eyeLookInRight", "eyeLookOutRight",
+            "eyeLookUpLeft", "eyeLookUpRight", "eyeLookDownLeft", "eyeLookDownRight",
+            "iris_x_left", "iris_x_right", "iris_y_left", "iris_y_right"]
+gazeHWeights = np.array([-52.31703959548146, -8.070064037743027, 32.40149658026417, 32.655440375684606,
+                         6.281478185818283, 5.158912683365551, 18.87515465209574, -20.446430652498076,
+                         4.608908847773158, -36.67477319403779, -15.931817463178563, -3.3534000943128635])
+gazeVWeights = np.array([10.117480243164316, -10.87906796441624, 21.90530038488442, -4.61189126484917,
+                         1.6879742904304118, 1.4332923536573579, -12.037891137383948, -5.840131287460723,
+                         -6.395069126175916, 9.254837243922463, -40.78242852975611, -19.078952734031574])
 
 
-def make_landmarker():
+# Build face tracker
+def makeLandmarker():
     options = vision.FaceLandmarkerOptions(
-        base_options=mp_python.BaseOptions(model_asset_buffer=unpack_text(FACE_MODEL_DATA)),
+        base_options=mpPython.BaseOptions(model_asset_buffer=unpackText(faceModelData)),
         running_mode=vision.RunningMode.VIDEO,
         num_faces=1, output_face_blendshapes=True, output_facial_transformation_matrixes=True)
     return vision.FaceLandmarker.create_from_options(options)
 
 
+# Frame to face numbers
 def analyse(landmarker, frame, t):
     h, w = frame.shape[:2]
     if w > 640:
@@ -68,20 +74,23 @@ def analyse(landmarker, frame, t):
     result = landmarker.detect_for_video(image, int(t * 1000))
     if not result.face_landmarks:
         return None
-    R = np.array(result.facial_transformation_matrixes[0])[:3, :3]
+    # Head angles
+    rot = np.array(result.facial_transformation_matrixes[0])[:3, :3]
     fold = lambda a: a - 180 if a > 90 else a + 180 if a < -90 else a
-    pitch = fold(math.degrees(math.atan2(R[2, 1], R[2, 2])))
-    yaw = fold(math.degrees(math.atan2(-R[2, 0], math.hypot(R[0, 0], R[1, 0]))))
-    roll = fold(math.degrees(math.atan2(R[1, 0], R[0, 0])))
+    pitch = fold(math.degrees(math.atan2(rot[2, 1], rot[2, 2])))
+    yaw = fold(math.degrees(math.atan2(-rot[2, 0], math.hypot(rot[0, 0], rot[1, 0]))))
+    roll = fold(math.degrees(math.atan2(rot[1, 0], rot[0, 0])))
     feats = {"yaw": yaw, "yaw_abs": abs(yaw), "pitch": pitch, "roll_abs": abs(roll)}
+    # Face expression scores
     for c in result.face_blendshapes[0]:
         if c.category_name != "_neutral":
             feats[c.category_name] = c.score
-    feats.update(iris_position(result.face_landmarks[0], w, h))
+    feats.update(irisPosition(result.face_landmarks[0], w, h))
     return feats
 
 
-def iris_position(points, w, h):
+# Iris position in eye
+def irisPosition(points, w, h):
     out = {}
     for side, outer, inner, iris in (("left", 263, 362, 473), ("right", 33, 133, 468)):
         a = np.array([points[outer].x * w, points[outer].y * h])
@@ -95,36 +104,42 @@ def iris_position(points, w, h):
     return out
 
 
-def eyes_closed(df):
-    z = EYE_INTERCEPT + ((df[EYE_COLS].to_numpy() - EYE_MEAN) / EYE_SCALE) @ EYE_WEIGHTS
+# Eyes closed check
+def eyesClosed(df):
+    z = eyeIntercept + ((df[eyeCols].to_numpy() - eyeMean) / eyeScale) @ eyeWeights
     return 1 / (1 + np.exp(-z)) > 0.5
 
 
-def gaze_direction(df):
-    X = df[GAZE_COLS].to_numpy()
-    return df["yaw"].to_numpy() + X @ GAZE_H_WEIGHTS, -df["pitch"].to_numpy() + X @ GAZE_V_WEIGHTS
+# Where eyes point
+def gazeDirection(df):
+    xMat = df[gazeCols].to_numpy()
+    return df["yaw"].to_numpy() + xMat @ gazeHWeights, -df["pitch"].to_numpy() + xMat @ gazeVWeights
 
 
-def screen_box(h, v):
+# Screen box from calibration
+def screenBox(h, v):
     ch, cv = float(np.median(h)), float(np.median(v))
-    half_w = max(MIN_SCREEN_HALF[0], float(np.quantile(np.abs(h - ch), SCREEN_SPREAD)))
-    half_h = max(MIN_SCREEN_HALF[1], float(np.quantile(np.abs(v - cv), SCREEN_SPREAD)))
-    return ch, cv, half_w, half_h
+    halfW = max(minScreenHalf[0], float(np.quantile(np.abs(h - ch), screenSpread)))
+    halfH = max(minScreenHalf[1], float(np.quantile(np.abs(v - cv), screenSpread)))
+    return ch, cv, halfW, halfH
 
 
-def looking_at_screen(feats, screen):
+# Gaze inside screen box
+def lookingAtScreen(feats, screen):
     if feats is None:
         return False
     df = pd.DataFrame([feats])
-    h, v = gaze_direction(df)
+    h, v = gazeDirection(df)
     inside = abs(h[0] - screen[0]) <= screen[2] and abs(v[0] - screen[1]) <= screen[3]
-    return bool(inside and not eyes_closed(df)[0])
+    return bool(inside and not eyesClosed(df)[0])
 
 
+# Move cutoff to 0.5
 def rescale(p, cutoff):
     return 0.5 * p / cutoff if p < cutoff else 0.5 + 0.5 * (p - cutoff) / (1 - cutoff)
 
 
+# Score to yes/no/unsure
 def answer(score, band):
     if score is None:
         return None
@@ -133,6 +148,7 @@ def answer(score, band):
     return "yes" if score >= 0.5 else "no"
 
 
+# Tiny random forest
 class Forest:
     def __init__(self, feature, value, sizes, cols):
         self.cols = list(cols)
@@ -140,23 +156,25 @@ class Forest:
         self.value = value
         self.leaf = feature < 0
         self.roots = np.r_[0, np.cumsum(sizes)[:-1]]
-        self.right = self.find_right_children()
+        self.right = self.findRightChildren()
 
-    def find_right_children(self):
+    # Rebuild tree shape
+    def findRightChildren(self):
         right = np.full(len(self.feature), -1)
-        stack, seen_left, root = [], [], set(self.roots.tolist())
+        stack, seenLeft, root = [], [], set(self.roots.tolist())
         for i in range(len(self.feature)):
             if i not in root:
-                if seen_left[-1]:
+                if seenLeft[-1]:
                     right[stack.pop()] = i
-                    seen_left.pop()
+                    seenLeft.pop()
                 else:
-                    seen_left[-1] = True
+                    seenLeft[-1] = True
             if not self.leaf[i]:
                 stack.append(i)
-                seen_left.append(False)
+                seenLeft.append(False)
         return right
 
+    # Average all trees
     def predict(self, x):
         node = self.roots.copy()
         while True:
@@ -164,31 +182,36 @@ class Forest:
             if not question.any():
                 return float(self.value[node].mean())
             q = node[question]
-            go_left = x[self.feature[q]] <= self.value[q]
-            node[question] = np.where(go_left, q + 1, self.right[q])
+            goLeft = x[self.feature[q]] <= self.value[q]
+            node[question] = np.where(goLeft, q + 1, self.right[q])
 
 
-def unpack_text(text):
+# Text to bytes
+def unpackText(text):
     return base64.b85decode("".join(text.split()))
 
 
-def load_forests():
-    data = np.load(io.BytesIO(lzma.decompress(unpack_text(FOREST_DATA))), allow_pickle=False)
+# Load saved forests
+def loadForests():
+    data = np.load(io.BytesIO(lzma.decompress(unpackText(forestData))), allow_pickle=False)
     return {name: Forest(data[name + "_feature"], data[name + "_value"], data[name + "_sizes"],
-                         data[name + "_cols"]) for name in STATES}
+                         data[name + "_cols"]) for name in states}
 
 
+# Rolling frame window
 class Window:
     def __init__(self, length):
         self.length = length
-        self.samples, self.start, self.next_sample, self.next_row = deque(), None, 0.0, 0.0
+        self.samples, self.start, self.nextSample, self.nextRow = deque(), None, 0.0, 0.0
 
-    def wants_frame(self, t):
-        if t < self.next_sample:
+    # Sample at fixed rate
+    def wantsFrame(self, t):
+        if t < self.nextSample:
             return False
-        self.next_sample = max(self.next_sample + 1 / SAMPLE_FPS, t)
+        self.nextSample = max(self.nextSample + 1 / sampleFps, t)
         return True
 
+    # Add frame, drop old
     def add(self, t, feats):
         if self.start is None:
             self.start = t
@@ -196,131 +219,144 @@ class Window:
         while t - self.samples[0][0] > self.length:
             self.samples.popleft()
 
-    def row_due(self, t):
-        if self.start is None or t - self.start < self.length or t < self.next_row:
+    # Time for new row?
+    def rowDue(self, t):
+        if self.start is None or t - self.start < self.length or t < self.nextRow:
             return False
-        self.next_row = t + STEP
+        self.nextRow = t + step
         return True
 
-    def filled_since(self, t, since):
+    # Window fully after since?
+    def filledSince(self, t, since):
         return t - max(self.start, since) >= self.length
 
+    # Window to one row
     def summary(self):
         faces = [f for _, f in self.samples if f is not None]
-        face_frac = len(faces) / max(1, len(self.samples))
-        if len(faces) < 10 or face_frac < 0.5:
+        faceFrac = len(faces) / max(1, len(self.samples))
+        if len(faces) < 10 or faceFrac < 0.5:
             return None
         df = pd.DataFrame(faces)
-        seconds = len(self.samples) / SAMPLE_FPS
+        seconds = len(self.samples) / sampleFps
         row = {}
         for col in df.columns:
             row[col + "_mean"] = df[col].mean()
             row[col + "_std"] = df[col].std(ddof=0)
-        closed = eyes_closed(df)
+        # Blink and closure stats
+        closed = eyesClosed(df)
         longest = run = 0
         for c in closed:
             run = run + 1 if c else 0
             longest = max(longest, run)
         row["perclos"] = closed.mean()
         row["blinks_per_min"] = np.sum(closed[1:] & ~closed[:-1]) * 60 / seconds
-        row["eyes_closed_longest_s"] = longest / SAMPLE_FPS
+        row["eyes_closed_longest_s"] = longest / sampleFps
         row["yawn_frac"] = (df["jawOpen"] > 0.6).mean()
         row["brow_down"] = ((df["browDownLeft"] + df["browDownRight"]) / 2).mean()
         row["pitch_range"] = df["pitch"].max() - df["pitch"].min()
         row["head_motion"] = df[["yaw_abs", "pitch", "roll_abs"]].diff().iloc[1:].abs().sum(axis=1).mean()
-        row["face_frac"] = face_frac
+        row["face_frac"] = faceFrac
         return row
 
 
+# Live state tracker
 class StateMonitor:
 
     def __init__(self):
-        self.forests = load_forests()
-        self.landmarker = make_landmarker()
-        self.windows = {L: Window(L) for L in set(SCORE_WINDOWS.values())}
+        self.forests = loadForests()
+        self.landmarker = makeLandmarker()
+        self.windows = {winLen: Window(winLen) for winLen in set(scoreWindows.values())}
         self.short = self.windows[min(self.windows)]
-        self.recent = {s: deque(maxlen=SMOOTH) for s in STATES}
-        self.on_screen = deque()
+        self.recent = {s: deque(maxlen=smooth) for s in states}
+        self.onScreen = deque()
         self.start = time.time()
         self.latest = {"face": False, "calibrating": True, "scores": {}}
         self.calibrate()
 
+    # Restart calibration
     def calibrate(self):
-        self.calibration_start = time.time() - self.start
-        self.resting = {L: [] for L in self.windows}
-        self.resting_face = {}
-        self.calibration_frames, self.screen = [], None
-        self.on_screen.clear()
+        self.calibrationStart = time.time() - self.start
+        self.resting = {winLen: [] for winLen in self.windows}
+        self.restingFace = {}
+        self.calibrationFrames, self.screen = [], None
+        self.onScreen.clear()
 
+    # Handle one frame
     def process(self, frame):
         t = time.time() - self.start
-        if not self.short.wants_frame(t):
+        if not self.short.wantsFrame(t):
             return None
         feats = analyse(self.landmarker, frame, t)
         for w in self.windows.values():
             w.add(t, feats)
-        calibrating = t - self.calibration_start <= CALIBRATION_SECONDS
-        self.track_gaze(t, feats, calibrating)
-        if not self.short.row_due(t):
+        calibrating = t - self.calibrationStart <= calibrationSeconds
+        self.trackGaze(t, feats, calibrating)
+        if not self.short.rowDue(t):
             return None
-        rows = {L: w.summary() for L, w in self.windows.items() if t - w.start >= L}
+        rows = {winLen: w.summary() for winLen, w in self.windows.items() if t - w.start >= winLen}
 
+        # Save resting face
         if calibrating:
-            for L, row in rows.items():
-                if row and self.windows[L].filled_since(t, self.calibration_start):
-                    self.resting[L].append(row)
-        elif not self.resting_face:
-            self.resting_face = {L: pd.DataFrame(r).mean() for L, r in self.resting.items() if r}
+            for winLen, row in rows.items():
+                if row and self.windows[winLen].filledSince(t, self.calibrationStart):
+                    self.resting[winLen].append(row)
+        elif not self.restingFace:
+            self.restingFace = {winLen: pd.DataFrame(r).mean() for winLen, r in self.resting.items() if r}
 
+        # Score tired and bored
         for name, forest in self.forests.items():
-            L = SCORE_WINDOWS[name]
-            row = rows.get(L)
+            winLen = scoreWindows[name]
+            row = rows.get(winLen)
             if row is None:
                 continue
             x = np.array([row.get(c, 0.0) for c in forest.cols], dtype=np.float32)
-            if STATES[name]["relative"]:
-                if L not in self.resting_face:
+            if states[name]["relative"]:
+                if winLen not in self.restingFace:
                     continue
-                x = x - self.resting_face[L].reindex(forest.cols).fillna(0).to_numpy(dtype=np.float32)
-            self.recent[name].append(rescale(forest.predict(x), STATES[name]["cutoff"]))
+                x = x - self.restingFace[winLen].reindex(forest.cols).fillna(0).to_numpy(dtype=np.float32)
+            self.recent[name].append(rescale(forest.predict(x), states[name]["cutoff"]))
         scores = {s: round(float(np.mean(q)), 2) if q else None for s, q in self.recent.items()}
-        answers = {s: answer(scores[s], STATES[s]["band"]) for s in STATES}
-        scores["paying_attention"], answers["paying_attention"] = self.attention_score(t)
+        answers = {s: answer(scores[s], states[s]["band"]) for s in states}
+        scores["paying_attention"], answers["paying_attention"] = self.attentionScore(t)
         self.latest = {"paying_attention": answers["paying_attention"], "tired": answers["tired"],
                        "bored": answers["bored"], "face": feats is not None, "calibrating": calibrating,
                        "scores": scores, "time": time.time()}
         return self.latest
 
-    def track_gaze(self, t, feats, calibrating):
+    # Track eyes on screen
+    def trackGaze(self, t, feats, calibrating):
         if calibrating and feats is not None:
-            self.calibration_frames.append(feats)
-            n = len(self.calibration_frames)
-            if n >= 5 * SAMPLE_FPS and n % SAMPLE_FPS == 0:
-                self.screen = screen_box(*gaze_direction(pd.DataFrame(self.calibration_frames)))
+            self.calibrationFrames.append(feats)
+            n = len(self.calibrationFrames)
+            if n >= 5 * sampleFps and n % sampleFps == 0:
+                self.screen = screenBox(*gazeDirection(pd.DataFrame(self.calibrationFrames)))
         if self.screen is None:
             return
-        self.on_screen.append((t, looking_at_screen(feats, self.screen)))
-        while t - self.on_screen[0][0] > ATTENTION_SECONDS:
-            self.on_screen.popleft()
+        self.onScreen.append((t, lookingAtScreen(feats, self.screen)))
+        while t - self.onScreen[0][0] > attentionSeconds:
+            self.onScreen.popleft()
 
-    def attention_score(self, t):
-        if not self.on_screen or t - self.on_screen[0][0] < ATTENTION_SECONDS - 1:
+    # Share of time on screen
+    def attentionScore(self, t):
+        if not self.onScreen or t - self.onScreen[0][0] < attentionSeconds - 1:
             return None, None
-        score = rescale(float(np.mean([on for _, on in self.on_screen])), ATTENTION["cutoff"])
-        return round(score, 2), answer(score, ATTENTION["band"])
+        score = rescale(float(np.mean([on for _, on in self.onScreen])), attentionSettings["cutoff"])
+        return round(score, 2), answer(score, attentionSettings["band"])
 
 
-def open_camera():
+# Open webcam
+def openCamera():
     cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(0)
     if not cap.isOpened():
         raise RuntimeError("Could not open the webcam. Is another program using it?")
     return cap
 
 
+# Run live window
 def live():
     print("Loading the models...")
-    monitor, cap = StateMonitor(), open_camera()
-    win_name = "Face states (q = quit, c = recalibrate)"
+    monitor, cap = StateMonitor(), openCamera()
+    winName = "Face states (q = quit, c = recalibrate)"
     print("Running. Press q in the video window to quit, c to calibrate again.")
     try:
         while True:
@@ -330,6 +366,7 @@ def live():
             monitor.process(frame)
             show = cv2.flip(frame, 1)
             s = monitor.latest
+            # Draw state labels
             for i, name in enumerate(["paying_attention", "tired", "bored"]):
                 a = s.get(name)
                 good, bad, grey = (0, 200, 0), (0, 0, 255), (200, 200, 200)
@@ -338,14 +375,15 @@ def live():
                 cv2.putText(show, f"{name.replace('_', ' ')}: {a or '-'}", (10, 30 + 26 * i),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
             if s["calibrating"]:
-                left = CALIBRATION_SECONDS - (time.time() - monitor.start - monitor.calibration_start)
+                left = calibrationSeconds - (time.time() - monitor.start - monitor.calibrationStart)
                 cv2.putText(show, f"Calibrating: relax and use your screen normally ({max(0, left):.0f} s)",
                             (10, show.shape[0] - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
-            cv2.imshow(win_name, show)
+            cv2.imshow(winName, show)
+            # Keyboard controls
             key = cv2.waitKey(1) & 0xFF
             if key == ord("c"):
                 monitor.calibrate()
-            if key == ord("q") or cv2.getWindowProperty(win_name, cv2.WND_PROP_VISIBLE) < 1:
+            if key == ord("q") or cv2.getWindowProperty(winName, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
         cap.release()
@@ -353,7 +391,8 @@ def live():
         monitor.landmarker.close()
 
 
-FOREST_DATA = """
+# Packed forest models
+forestData = """
 {Wp48S^xk9=GL@E0stWa8~^|S5YJf5;eb)^{#^hl61-q3Zsr8L+2(q0b#Fh+`7|yL6@8evaw}xcY<i{lm!!nW{{1j3;cnY0kLRo@V(N8bR7EkqlG$tcd+gBy
 +H|hOvG<>IQ<(}vya!0N;Reo*nS}QIMvkmpE2v^TItSZ7WUh>`y~a(`{JbELD6lG(@6Cs7ls|Z`bDw!I0XXQR`bek8W@IXyOI(8XA)@q@xF_mq_gVTvy@~+&
 bwM<}lbS2x4F;zMl-sW;d1hl$S6Q{lyzJv|(91zHVqL-$9fOxQC0ZJZklf-@BRQ2Y1yK=&4c`GrG8z^}nB;iN*rGM~ha>!&J!YaxYNKCt57Nb}%>iD5TN{B|
@@ -20048,7 +20087,8 @@ b$AW3I_Z+PgMLRIN<*(qC`~=NpZR?Z)uSK!GJ>o~MM7W4-H{GXqV>KYLW|aQqMH1Nus_cV<;0ynj5v#~
 %$-3eTOszO3Heb*aV>s9sSlYsJ1;~+8STn1m4j@!*X+hu<f{R>0qumT=!4p+NY+jO00000Gw7h};mfKz00GjlbE1O20RR91v9<#r6c;-%0{{R300dcD
 """
 
-FACE_MODEL_DATA = """
+# Packed face tracker
+faceModelData = """
 002-+0|XQR00000E|8;EZLDKwa)AQ?a)AQ?6aWAKW?^GxUu0!;Wn*-2axQdcY-x058~^|SR7OlQ000sIAOIWy7yuLi5C9AS2mk~C5&!@I8~^|SNB{r;Pyhe`
 93=w)P$dHZpnwAa0{{R30RR913;+NC2mlNK2mk~C2mk;8SO5S31ONa44*&oFR7OlmR7GD+MN~mVK~zBi0ssI2RsaA1R{#J2SpWb4$Rq;*s1^eNXchwis1ySL
 XcPkg*bf5$m=6O0*bM^!m<<B}NC*P}00;vB&<6tm$OQucfCU2paQ*@SApQaX@cjY+p!)&<Q2PP^K=J|r=<xyoxbXr2AnyVI$nF9F=;8tZgyI4KRN?{vP~QRo
