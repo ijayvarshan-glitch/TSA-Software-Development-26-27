@@ -21,6 +21,8 @@ attentionSeconds = 8.0
 screenSpread = 0.85
 minScreenHalf = (10.0, 7.0)
 smooth = 10
+outputFile = os.path.join(os.path.dirname(os.path.abspath(__file__)), "outputs.txt")
+outputSeconds = 2.0
 
 # Trained cutoffs
 attentionSettings = {"cutoff": 0.4074074074074074, "band": 0.11}
@@ -280,6 +282,8 @@ class StateMonitor:
         self.restingFace = {}
         self.calibrationFrames, self.screen = [], None
         self.onScreen.clear()
+        for scores in self.recent.values():
+            scores.clear()
 
     # Handle one frame
     def process(self, frame):
@@ -308,6 +312,7 @@ class StateMonitor:
             winLen = scoreWindows[name]
             row = rows.get(winLen)
             if row is None:
+                self.recent[name].clear()
                 continue
             x = np.array([row.get(c, 0.0) for c in forest.cols], dtype=np.float32)
             if states[name]["relative"]:
@@ -344,26 +349,54 @@ class StateMonitor:
         return round(score, 2), answer(score, attentionSettings["band"])
 
 
+class OutputLog:
+    #output log for backend integration
+    def __init__(self, path):
+        self.path = path
+        self.nextWrite = 0.0
+        if not os.path.exists(path):
+            with open(path, "w", encoding="utf-8"):
+                pass
+
+    def update(self, t, attention):
+        if t < self.nextWrite:
+            return False
+        self.nextWrite += outputSeconds
+        if self.nextWrite <= t:
+            self.nextWrite = t + outputSeconds
+            #mm/dd/yy paying attention: yes, no, unsure, calibrating
+        timestamp = time.strftime("%m/%d/%Y %H:%M:%S")
+        try:
+            with open(self.path, "a", encoding="utf-8") as file:
+                file.write(f"{timestamp}  paying attention: {attention or 'calibrating'}\n")
+        except OSError as error:
+            print(f"Could not write to {self.path}: {error}")
+            return False
+        return True
+
+
 # Open webcam
 def openCamera():
     cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) if os.name == "nt" else cv2.VideoCapture(0)
     if not cap.isOpened():
-        raise RuntimeError("Could not open the webcam. Is another program using it?")
+        raise RuntimeError("Could not open the webcam")
     return cap
 
 
 # Run live window
 def live():
-    print("Loading the models...")
+    print("Loading the models")
     monitor, cap = StateMonitor(), openCamera()
-    winName = "Face states (q = quit, c = recalibrate)"
+    winName = "Face states"
     print("Running. Press q in the video window to quit, c to calibrate again.")
+    log, began = OutputLog(outputFile), time.monotonic()
     try:
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
             monitor.process(frame)
+            log.update(time.monotonic() - began, monitor.latest.get("paying_attention"))
             show = cv2.flip(frame, 1)
             s = monitor.latest
             # Draw state labels
@@ -376,10 +409,10 @@ def live():
                             cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
             if s["calibrating"]:
                 left = calibrationSeconds - (time.time() - monitor.start - monitor.calibrationStart)
-                cv2.putText(show, f"Calibrating: relax and use your screen normally ({max(0, left):.0f} s)",
+                cv2.putText(show, f"Calibrating: relax and pay attention to your screen normally ({max(0, left):.0f} s)",
                             (10, show.shape[0] - 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
             cv2.imshow(winName, show)
-            # Keyboard controls
+            # controls
             key = cv2.waitKey(1) & 0xFF
             if key == ord("c"):
                 monitor.calibrate()
@@ -391,7 +424,7 @@ def live():
         monitor.landmarker.close()
 
 
-# Packed forest models
+# Packed forest models in base 85
 forestData = """
 {Wp48S^xk9=GL@E0stWa8~^|S5YJf5;eb)^{#^hl61-q3Zsr8L+2(q0b#Fh+`7|yL6@8evaw}xcY<i{lm!!nW{{1j3;cnY0kLRo@V(N8bR7EkqlG$tcd+gBy
 +H|hOvG<>IQ<(}vya!0N;Reo*nS}QIMvkmpE2v^TItSZ7WUh>`y~a(`{JbELD6lG(@6Cs7ls|Z`bDw!I0XXQR`bek8W@IXyOI(8XA)@q@xF_mq_gVTvy@~+&
